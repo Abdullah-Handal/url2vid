@@ -53,6 +53,10 @@ def _base_opts() -> dict:
         "noprogress": True,
         "logger": _SilentLogger(),
         "noplaylist": True,
+        # A bare playlist link only ever downloads its first video; without
+        # this yt-dlp resolves every entry first, which takes minutes on a long
+        # playlist and can get the client rate-limited.
+        "playlist_items": "1",
         # Surface the real reason a site failed instead of dying on the first
         # extractor hiccup.
         "ignoreerrors": False,
@@ -76,7 +80,9 @@ def probe(url: str) -> dict:
         entries = [e for e in (info.get("entries") or []) if e]
         if not entries:
             raise ValueError("That link is a playlist with no downloadable entries.")
-        playlist_note = f"Link is a playlist ({len(entries)} items) — downloading the first video only."
+        count = info.get("playlist_count")
+        size = f" ({count} items)" if count else ""
+        playlist_note = f"Link is a playlist{size} — downloading the first video only."
         info = entries[0]
 
     heights = progress.dedupe_heights(info.get("formats") or [])
@@ -260,7 +266,7 @@ def _output_template(info: dict, marker: str = "") -> str:
     return f"%(title).180B{tag}.%(ext)s"
 
 
-def _discard_partials(files: set[str]) -> None:
+def _discard_partials(files: set[str], folder: Path) -> None:
     """Delete what a cancelled download left on disk.
 
     yt-dlp writes a ".part" while fetching, plus ".ytdl" resume state and
@@ -271,7 +277,7 @@ def _discard_partials(files: set[str]) -> None:
     names originate from yt-dlp rather than from this code, and deleting is not
     something to do on an unchecked path.
     """
-    root = DOWNLOAD_DIR.resolve()
+    root = folder.resolve()
     for name in files:
         try:
             base = Path(name).resolve()
@@ -295,8 +301,13 @@ def _discard_partials(files: set[str]) -> None:
 
 def _run(job_id: str) -> None:
     job = registry.get(job_id)
-    if job is None or job.cancel_requested:
+    if job is None:
         return
+    if job.cancel_requested:
+        # Cancelled while still queued; request_cancel already ended the row.
+        return
+
+    folder = job_folder(job)
 
     selector = progress.format_selector(job.height, job.audio, job.audio_only)
     saved: str | None = None
@@ -313,6 +324,12 @@ def _run(job_id: str) -> None:
                 raise DownloadError("Playlist contained no downloadable videos.")
             info = entries[0]
 
+        # Checked before the status moves on: a cancel during pass one has
+        # already marked the row cancelled, and the row may even be cleared.
+        current = registry.get(job_id)
+        if current is None or current.cancel_requested:
+            raise Cancelled()
+
         estimates = _stream_estimates(info)
         progress_hook, postprocessor_hook, hook_state = _make_hooks(job_id, estimates)
         registry.update(
@@ -321,8 +338,6 @@ def _run(job_id: str) -> None:
             total_bytes=total_from_estimates(estimates),
             status=jobs.DOWNLOADING,
         )
-        if registry.get(job_id).cancel_requested:
-            raise Cancelled()
 
         # Pass two: fetch, now that the filename template can use the real id.
         opts = _base_opts() | {
@@ -331,7 +346,7 @@ def _run(job_id: str) -> None:
                 info,
                 mode_marker(job.height, job.audio, job.audio_only, job.audio_kbps),
             ),
-            "paths": {"home": str(DOWNLOAD_DIR)},
+            "paths": {"home": str(folder)},
             "progress_hooks": [progress_hook],
             "postprocessor_hooks": [postprocessor_hook],
             "overwrites": False,
@@ -361,7 +376,7 @@ def _run(job_id: str) -> None:
             saved = downloads[0].get("filepath")
 
     except Cancelled:
-        _discard_partials(hook_state["files"] if hook_state else set())
+        _discard_partials(hook_state["files"] if hook_state else set(), folder)
         registry.update(job_id, status=jobs.CANCELLED, speed=None, eta=None)
         return
     except DownloadError as exc:
@@ -478,6 +493,15 @@ def explain_error(message: str, url: str = "") -> str:
     return detail or "The download failed for an unknown reason."
 
 
+def job_folder(job: jobs.Job) -> Path:
+    """The folder a job writes to: the one chosen when it was started.
+
+    Changing the download folder later must not send a finished job's file
+    lookup, or a cancelled job's cleanup, to the new folder.
+    """
+    return Path(job.download_dir) if job.download_dir else DOWNLOAD_DIR
+
+
 def set_download_dir(path: Path) -> Path:
     """Point downloads at a new folder and remember the choice.
 
@@ -513,6 +537,7 @@ def start(
         audio=audio,
         audio_only=audio_only,
         audio_kbps=audio_kbps,
+        download_dir=str(DOWNLOAD_DIR),
     )
     _pool.submit(_run, job.id)
     return job

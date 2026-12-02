@@ -42,12 +42,17 @@ export default function App() {
   const [needsPermission, setNeedsPermission] = useState(false);
   const [defaultDir, setDefaultDir] = useState("the server's downloads folder");
   const [saves, setSaves] = useState<Record<string, SaveInfo>>({});
+  const [ytdlpVersion, setYtdlpVersion] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   const say = useCallback((kind: Message["kind"], text: string) => setMessage({ kind, text }), []);
 
   useEffect(() => {
     api.getConfig().then(
-      (config) => setDefaultDir(config.download_dir),
+      (config) => {
+        setDefaultDir(config.download_dir);
+        setYtdlpVersion(config.ytdlp_version);
+      },
       () => undefined, // a missing config is cosmetic; the app still works
     );
   }, []);
@@ -223,6 +228,24 @@ export default function App() {
     }
   }, [say]);
 
+  // Sites change often; a fresh yt-dlp is how the installed app keeps working.
+  const updateYtdlp = useCallback(async () => {
+    setUpdating(true);
+    say("busy", "Checking for a newer yt-dlp…");
+    try {
+      const result = await api.updateExtractors();
+      if (result.updated) {
+        say("ok", `Downloaded yt-dlp ${result.latest}. Restart url2vid to start using it.`);
+      } else {
+        say("info", `yt-dlp ${result.current} is already the newest version.`);
+      }
+    } catch (error) {
+      say("error", reason(error));
+    } finally {
+      setUpdating(false);
+    }
+  }, [say]);
+
   const finishedCount = jobs.filter((job) => ["done", "error", "cancelled"].includes(job.status)).length;
 
   return (
@@ -291,6 +314,18 @@ export default function App() {
           </ul>
         )}
       </section>
+
+      <footer className="footer">
+        <span>yt-dlp {ytdlpVersion ?? "…"}</span>
+        <button
+          className="button button--small button--quiet"
+          type="button"
+          onClick={() => void updateYtdlp()}
+          disabled={updating}
+        >
+          {updating ? "Checking…" : "Update"}
+        </button>
+      </footer>
     </div>
   );
 }

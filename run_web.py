@@ -8,6 +8,8 @@ import os
 
 import uvicorn
 
+from app import paths
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="run_web", description="Serve the url2vid web UI.")
@@ -20,6 +22,8 @@ def main() -> None:
 
     # The server refuses requests addressed to any other hostname.
     os.environ["URL2VID_HOST"] = args.host
+    # Before the server imports yt-dlp, so a copy fetched by Update wins.
+    paths.use_updated_ytdlp()
     print(f"url2vid → http://{args.host}:{args.port}")
     uvicorn.run("server.main:app", host=args.host, port=args.port, reload=args.reload)
 

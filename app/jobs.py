@@ -48,6 +48,8 @@ class Job:
     estimated: bool = False
     created_at: float = field(default_factory=time.time)
     cancel_requested: bool = False
+    # Folder the job writes to, fixed when it starts (None: the current one).
+    download_dir: str | None = None
 
     def as_dict(self) -> dict:
         total = self.total_bytes
@@ -100,6 +102,7 @@ class JobRegistry:
         audio: bool = True,
         audio_only: bool = False,
         audio_kbps: int | None = None,
+        download_dir: str | None = None,
     ) -> Job:
         with self._lock:
             job = Job(
@@ -110,6 +113,7 @@ class JobRegistry:
                 audio=audio,
                 audio_only=audio_only,
                 audio_kbps=audio_kbps,
+                download_dir=download_dir,
             )
             self._jobs[job.id] = job
             self._revision += 1
@@ -134,6 +138,10 @@ class JobRegistry:
             if job is None or job.status in TERMINAL:
                 return False
             job.cancel_requested = True
+            # A job still waiting for a worker has nothing to unwind, so it ends
+            # now; otherwise it reads "waiting" until a running download ends.
+            if job.status == QUEUED:
+                job.status = CANCELLED
             self._revision += 1
             return True
 

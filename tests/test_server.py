@@ -182,3 +182,17 @@ class TestLocalOnly:
     def test_accepts_localhost(self):
         local = TestClient(app, base_url="http://localhost:8000")
         assert local.get("/api/jobs").status_code == 200
+
+
+def test_finished_file_survives_a_folder_change(tmp_path, monkeypatch):
+    """Save… on a finished row looked in the *new* folder after a change."""
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "clip.mp4").write_bytes(b"video-bytes")
+    job = registry.create("https://x.com/a", 720, "Clip", download_dir=str(old))
+    registry.update(job.id, status=jobs.DONE, filename="clip.mp4")
+    monkeypatch.setattr(downloader, "DOWNLOAD_DIR", tmp_path / "new")
+
+    response = client.get(f"/api/jobs/{job.id}/file")
+    assert response.status_code == 200
+    assert response.content == b"video-bytes"

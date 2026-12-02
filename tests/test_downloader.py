@@ -188,3 +188,94 @@ class TestAudioBitrateMarker:
 
     def test_falls_back_when_no_bitrate_given(self):
         assert downloader.mode_marker(None, True, True) == "audio"
+
+
+class _FakeYDL:
+    """Stands in for yt_dlp.YoutubeDL: records options, returns a canned info."""
+
+    seen: list[dict] = []
+    info: dict = {}
+
+    def __init__(self, opts):
+        _FakeYDL.seen.append(opts)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=False):
+        return _FakeYDL.info
+
+
+class TestPlaylistLinks:
+    def test_only_the_first_entry_is_resolved(self, monkeypatch):
+        """Without playlist_items yt-dlp resolves every video of a playlist
+        before the code keeps the first one -- minutes on a long playlist."""
+        _FakeYDL.seen = []
+        _FakeYDL.info = {
+            "_type": "playlist",
+            "playlist_count": 250,
+            "entries": [{"title": "First", "formats": []}],
+        }
+        monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", _FakeYDL)
+
+        info = downloader.probe("https://example.com/playlist")
+
+        assert _FakeYDL.seen[0]["playlist_items"] == "1"
+        assert info["title"] == "First"
+        assert "250 items" in info["note"]
+
+
+class TestQueuedCancel:
+    def test_cancelled_before_a_worker_frees_up_ends_at_once(self, monkeypatch):
+        """A job cancelled while still queued used to read "waiting" forever,
+        and Clear finished could never remove it."""
+        from app import jobs
+        from app.jobs import registry
+
+        def no_network(*a, **k):
+            raise AssertionError("a cancelled job must not reach yt-dlp")
+
+        monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", no_network)
+        job = registry.create("https://x.com/a", 720, "Clip")
+        assert registry.request_cancel(job.id)
+        assert registry.get(job.id).status == jobs.CANCELLED  # no worker needed
+        registry.clear_finished()
+        assert registry.get(job.id) is None  # Clear finished removes it
+
+        downloader._run(job.id)  # the worker arriving later does nothing
+
+    def test_cancel_during_lookup_is_not_overwritten(self, monkeypatch):
+        """Cancelled while yt-dlp resolves the link: the worker must not flip
+        the row back to downloading."""
+        from app import jobs
+        from app.jobs import registry
+
+        job = registry.create("https://x.com/a", 720, "Clip")
+
+        class Lookup(_FakeYDL):
+            def extract_info(self, url, download=False):
+                registry.request_cancel(job.id)
+                return {"title": "Clip", "formats": []}
+
+        monkeypatch.setattr(downloader.yt_dlp, "YoutubeDL", Lookup)
+        downloader._run(job.id)
+        assert registry.get(job.id).status == jobs.CANCELLED
+
+
+class TestJobFolder:
+    def test_a_job_keeps_the_folder_it_started_in(self, tmp_path, monkeypatch):
+        from app.jobs import registry
+
+        old, new = tmp_path / "old", tmp_path / "new"
+        job = registry.create("https://x.com/a", 720, "Clip", download_dir=str(old))
+        monkeypatch.setattr(downloader, "DOWNLOAD_DIR", new)
+        assert downloader.job_folder(job) == old
+
+    def test_cancel_cleanup_works_in_the_jobs_folder(self, tmp_path):
+        part = tmp_path / "clip.mp4.part"
+        part.write_bytes(b"x")
+        downloader._discard_partials({str(tmp_path / "clip.mp4")}, tmp_path)
+        assert not part.exists()

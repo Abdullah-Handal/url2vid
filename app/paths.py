@@ -8,6 +8,7 @@ answered here instead, so exactly one module has to know that.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sys
@@ -56,6 +57,29 @@ def data_dir() -> Path:
 def deps_dir() -> Path:
     """Where a newer yt-dlp is installed so it can shadow the bundled copy."""
     return data_dir() / "deps"
+
+
+def use_updated_ytdlp(module: str = "yt_dlp") -> bool:
+    """Let a fetched yt-dlp shadow the bundled one, but only if it imports.
+
+    Must run before anything imports yt-dlp. A fetched copy that fails to load
+    (a release needing a newer Python, a damaged folder) would otherwise kill
+    every launch, with no window to undo it from, so it is skipped instead and
+    the bundled copy keeps working. ``module`` exists for the tests.
+    """
+    deps = str(deps_dir())
+    if not Path(deps).is_dir():
+        return False
+    sys.path.insert(0, deps)
+    try:
+        importlib.import_module(module)
+    except Exception as exc:  # noqa: BLE001 - any failure means "do not use it"
+        sys.path.remove(deps)
+        for name in [m for m in sys.modules if m == module or m.startswith(module + ".")]:
+            del sys.modules[name]
+        print(f"url2vid: ignoring the updated yt-dlp in {deps}: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 def settings_file() -> Path:

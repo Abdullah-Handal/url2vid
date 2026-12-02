@@ -64,22 +64,14 @@ def download_once(url: str, height: int | None, list_only: bool = False) -> int:
 
     with Progress(*columns, console=console) as bar:
         task = bar.add_task(escape(_short(info["title"])), total=None)
-        while True:
-            state = registry.get(job.id)
-            if state is None:
-                break
-            snapshot = state.as_dict()
-            total = state.total_bytes
-            done = state.completed_bytes + state.downloaded_bytes
-            if total:
-                bar.update(task, total=total, completed=done)
-            if snapshot["status"] == jobs.MERGING:
-                bar.update(task, description=escape(_short(state.title)) + " [yellow](merging)[/]")
-            if snapshot["status"] in jobs.TERMINAL:
-                if total:
-                    bar.update(task, completed=total)
-                break
-            time.sleep(0.2)
+        try:
+            _follow(bar, task, job.id)
+        except KeyboardInterrupt:
+            # The worker pool is joined at exit, so leaving now would keep the
+            # download running in the background; cancel it and wait instead.
+            registry.request_cancel(job.id)
+            bar.update(task, description=escape(_short(info["title"])) + " [grey50](cancelling)[/]")
+            _follow(bar, task, job.id)
 
     final = registry.get(job.id)
     if final is None:
@@ -95,6 +87,26 @@ def download_once(url: str, height: int | None, list_only: bool = False) -> int:
         return 130
     console.print(f"[bright_red]✗ {escape(final.error or 'Download failed.')}[/]")
     return 1
+
+
+def _follow(bar: Progress, task, job_id: str) -> None:
+    """Mirror one job onto the bar until it reaches a final state."""
+    while True:
+        state = registry.get(job_id)
+        if state is None:
+            return
+        snapshot = state.as_dict()
+        total = state.total_bytes
+        done = state.completed_bytes + state.downloaded_bytes
+        if total:
+            bar.update(task, total=total, completed=done)
+        if snapshot["status"] == jobs.MERGING:
+            bar.update(task, description=escape(_short(state.title)) + " [yellow](merging)[/]")
+        if snapshot["status"] in jobs.TERMINAL:
+            if total:
+                bar.update(task, completed=total)
+            return
+        time.sleep(0.2)
 
 
 def _short(title: str, width: int = 32) -> str:

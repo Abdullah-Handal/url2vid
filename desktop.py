@@ -29,9 +29,7 @@ if sys.stdout is None:
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w")  # noqa: SIM115
 
-_deps = paths.deps_dir()
-if _deps.is_dir():
-    sys.path.insert(0, str(_deps))
+paths.use_updated_ytdlp()
 
 from app import downloader  # noqa: E402
 from server.main import app as fastapi_app  # noqa: E402

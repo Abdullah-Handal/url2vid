@@ -172,6 +172,7 @@ from the environment: `PORT=9000 ./start-web.sh`.
 | `F3` | cancel the selected download |
 | `F4` | clear finished rows |
 | `F5` | show the downloads folder |
+| `F6` | update yt-dlp (takes over on the next start) |
 | `Ctrl+Q` | quit |
 
 It also downloads in one shot, without the dashboard:

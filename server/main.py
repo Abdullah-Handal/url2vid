@@ -135,9 +135,10 @@ async def job_file(job_id: str) -> FileResponse:
     if job.status != jobs.DONE or not job.filename:
         raise HTTPException(409, "That download has not finished.")
 
-    path = (downloader.DOWNLOAD_DIR / job.filename).resolve()
+    folder = downloader.job_folder(job)
+    path = (folder / job.filename).resolve()
     # A crafted title must not be able to walk out of the downloads folder.
-    if not path.is_relative_to(downloader.DOWNLOAD_DIR.resolve()) or not path.is_file():
+    if not path.is_relative_to(folder.resolve()) or not path.is_file():
         raise HTTPException(404, "The file is no longer on disk.")
     return FileResponse(path, media_type="application/octet-stream", filename=path.name)
 

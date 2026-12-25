@@ -58,3 +58,40 @@ def test_refuses_a_wheel_that_does_not_match_its_checksum(pypi, tmp_path):
     with pytest.raises(RuntimeError, match="checksum"):
         updater.update()
     assert not (tmp_path / "deps").exists()
+
+
+class TestUpdatedCopyLoading:
+    """paths.use_updated_ytdlp: a fetched copy wins only if it imports."""
+
+    @pytest.fixture
+    def deps(self, monkeypatch, tmp_path):
+        folder = tmp_path / "deps"
+        folder.mkdir()
+        monkeypatch.setattr(paths, "deps_dir", lambda: folder)
+        yield folder
+        import sys
+        if str(folder) in sys.path:
+            sys.path.remove(str(folder))
+
+    def test_a_broken_copy_is_skipped(self, deps):
+        """A bad update used to kill every launch of the windowed app."""
+        import sys
+        (deps / "fake_ytdlp_broken").mkdir()
+        (deps / "fake_ytdlp_broken" / "__init__.py").write_text("raise ImportError('needs newer Python')")
+
+        assert paths.use_updated_ytdlp("fake_ytdlp_broken") is False
+        assert str(deps) not in sys.path
+        assert "fake_ytdlp_broken" not in sys.modules
+
+    def test_a_working_copy_takes_over(self, deps):
+        import sys
+        (deps / "fake_ytdlp_ok").mkdir()
+        (deps / "fake_ytdlp_ok" / "__init__.py").write_text("")
+
+        assert paths.use_updated_ytdlp("fake_ytdlp_ok") is True
+        assert sys.path[0] == str(deps)
+        sys.modules.pop("fake_ytdlp_ok", None)
+
+    def test_no_update_fetched_changes_nothing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(paths, "deps_dir", lambda: tmp_path / "missing")
+        assert paths.use_updated_ytdlp() is False

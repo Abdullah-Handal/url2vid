@@ -21,7 +21,7 @@ from textual.widgets import (
     Static,
 )
 
-from . import downloader, jobs
+from . import downloader, jobs, updater
 from .jobs import registry
 
 # Colour per job status, and the label shown on the right of each row.
@@ -173,6 +173,7 @@ class Url2VidApp(App):
         Binding("f3,c", "cancel", "Cancel"),
         Binding("f4,x", "clear", "Clear done"),
         Binding("f5,o", "open_folder", "Folder"),
+        Binding("f6,u", "update_ytdlp", "Update"),
         Binding("ctrl+q,q", "quit", "Quit"),
     ]
 
@@ -443,6 +444,24 @@ class Url2VidApp(App):
 
     def action_open_folder(self) -> None:
         self.say(f"Saving to {downloader.DOWNLOAD_DIR}", "info")
+
+    def action_update_ytdlp(self) -> None:
+        self.say("Checking for a newer yt-dlp…", "busy")
+        self.update_ytdlp()
+
+    @work(thread=True, exclusive=True, group="update")
+    def update_ytdlp(self) -> None:
+        """Fetch a newer yt-dlp off the UI thread; it takes over on restart."""
+        try:
+            result = updater.update()
+        except Exception as exc:  # noqa: BLE001 - the network reason is the useful part
+            self.call_from_thread(self.say, f"Could not update yt-dlp: {exc}", "error")
+            return
+        if result["updated"]:
+            text, kind = f"Downloaded yt-dlp {result['latest']}. Restart url2vid to use it.", "ok"
+        else:
+            text, kind = f"yt-dlp {result['current']} is already the newest version.", "info"
+        self.call_from_thread(self.say, text, kind)
 
 
 def run() -> None:

@@ -26,6 +26,10 @@ def main() -> int:
     parser.add_argument("-l", "--list", action="store_true", help="list available resolutions and exit")
     args = parser.parse_args()
 
+    # Before app.tui / app.cli import yt-dlp, so a copy fetched by Update wins.
+    from app import paths
+    paths.use_updated_ytdlp()
+
     if args.url is None:
         from app.tui import run
         run()

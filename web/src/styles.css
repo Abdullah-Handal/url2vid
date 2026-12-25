@@ -456,3 +456,12 @@ body {
     transition-duration: 0.001ms !important;
   }
 }
+
+.footer {
+  margin-top: 26px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}

@@ -301,3 +301,16 @@ class TestFoundAndFeedback:
             await pilot.pause(0.3)
             assert pilot.app.query_one("#found").styles.display == "none"
             assert "nope" in _message(pilot)  # unrecognised text passes through
+
+
+async def test_update_key_fetches_a_newer_ytdlp(monkeypatch):
+    """The README promised an Update; no screen offered one."""
+    monkeypatch.setattr(
+        "app.tui.updater.update",
+        lambda: {"updated": True, "current": "2026.07.04", "latest": "2026.11.30", "restart_required": True},
+    )
+    async with Url2VidApp().run_test() as pilot:
+        pilot.app.action_update_ytdlp()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        assert "2026.11.30" in _message(pilot)
